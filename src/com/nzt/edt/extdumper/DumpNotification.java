@@ -16,6 +16,7 @@ import org.eclipse.swt.graphics.Point;
 import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.layout.GridLayout;
+import org.eclipse.swt.program.Program;
 import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
@@ -160,16 +161,20 @@ public class DumpNotification extends PopupDialog {
     private static void openInFileManager(Path path) throws IOException {
         Path absolute = path.toAbsolutePath().normalize();
         String os = Platform.getOS();
-        if (Platform.OS_WIN32.equals(os)) {
-            new ProcessBuilder("explorer.exe", "/select,", absolute.toString()).start();
-        } else if (Platform.OS_MACOSX.equals(os)) {
+        if (Platform.OS_MACOSX.equals(os)) {
             new ProcessBuilder("open", "-R", absolute.toString()).start();
         } else {
             Path folder = Files.isDirectory(absolute) ? absolute : absolute.getParent();
             if (folder == null) {
                 throw new IOException(absolute.toString());
             }
-            new ProcessBuilder("xdg-open", folder.toString()).start();
+            if (Platform.OS_WIN32.equals(os)) {
+                if (!Program.launch(folder.toString())) {
+                    throw new IOException(folder.toString());
+                }
+            } else {
+                new ProcessBuilder("xdg-open", folder.toString()).start();
+            }
         }
     }
 

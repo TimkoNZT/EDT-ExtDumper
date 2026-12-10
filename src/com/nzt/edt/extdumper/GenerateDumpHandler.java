@@ -28,7 +28,10 @@ import org.eclipse.emf.ecore.resource.impl.ResourceSetImpl;
 import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.jface.viewers.ISelection;
 import org.eclipse.jface.viewers.IStructuredSelection;
+import org.eclipse.swt.SWT;
 import org.eclipse.swt.widgets.Display;
+import org.eclipse.swt.widgets.FileDialog;
+import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.ui.handlers.HandlerUtil;
 import org.osgi.framework.Bundle;
@@ -39,21 +42,19 @@ import org.osgi.framework.ServiceReference;
 import com._1c.g5.v8.dt.core.platform.IExternalObjectProject;
 import com._1c.g5.v8.dt.core.platform.IV8Project;
 import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
+import com._1c.g5.v8.dt.metadata.mdclass.DataProcessor;
+import com._1c.g5.v8.dt.metadata.mdclass.Report;
 import com._1c.g5.v8.dt.metadata.mdclass.ExternalDataProcessor;
 import com._1c.g5.v8.dt.metadata.mdclass.ExternalReport;
 import com._1c.g5.v8.dt.platform.services.core.dump.IExternalObjectDumpSupport;
 
 public class GenerateDumpHandler extends AbstractHandler {
 
-    private static final String ERR_NOT_EXTERNAL =
-        "Выбранный объект не является внешней обработкой или отчётом.\n"
-        + "Генерация .epf/.erf доступна только для ExternalDataProcessor и ExternalReport.";
-
     @Override
     public Object execute(ExecutionEvent event) throws ExecutionException {
         EObject object = extractObject(event);
         if (object == null) {
-            showError(HandlerUtil.getActiveShell(event), ERR_NOT_EXTERNAL);
+            showError(HandlerUtil.getActiveShell(event), "Выберите отчёт или обработку.");
             return null;
         }
 
@@ -61,6 +62,15 @@ public class GenerateDumpHandler extends AbstractHandler {
         if (project == null) {
             showError(HandlerUtil.getActiveShell(event),
                 "Не удалось определить проект для выбранного объекта.");
+            return null;
+        }
+
+        if (!isExternal(object) && (object instanceof Report || object instanceof DataProcessor)) {
+            scheduleBuiltInDump(HandlerUtil.getActiveShell(event), project, object);
+            return null;
+        }
+        if (!isExternal(object)) {
+            showError(HandlerUtil.getActiveShell(event), "Выберите отчёт или обработку.");
             return null;
         }
 
@@ -120,7 +130,7 @@ public class GenerateDumpHandler extends AbstractHandler {
 
         IAdapterManager mgr = Platform.getAdapterManager();
         EObject adapted = (EObject) mgr.loadAdapter(file, EObject.class.getName());
-        if (adapted instanceof ExternalDataProcessor || adapted instanceof ExternalReport)
+        if (isSupported(adapted))
             return adapted;
 
         try {
@@ -130,7 +140,7 @@ public class GenerateDumpHandler extends AbstractHandler {
             if (resource == null || resource.getContents().isEmpty())
                 return null;
             EObject root = resource.getContents().get(0);
-            if (root instanceof ExternalDataProcessor || root instanceof ExternalReport)
+            if (isSupported(root))
                 return root;
         } catch (Exception e) {
         }
@@ -140,7 +150,56 @@ public class GenerateDumpHandler extends AbstractHandler {
     private static String getObjectName(EObject object) {
         if (object instanceof ExternalDataProcessor ep) return ep.getName();
         if (object instanceof ExternalReport er) return er.getName();
+        if (object instanceof DataProcessor processor) return processor.getName();
+        if (object instanceof Report report) return report.getName();
         return object.toString();
+    }
+
+    private static boolean isExternal(EObject object) {
+        return object instanceof ExternalDataProcessor || object instanceof ExternalReport;
+    }
+
+    private static boolean isSupported(EObject object) {
+        return isExternal(object) || object instanceof DataProcessor || object instanceof Report;
+    }
+
+    private static void scheduleBuiltInDump(Shell shell, IProject project, EObject object) {
+        boolean report = object instanceof Report;
+        String suffix = report ? ".erf" : ".epf";
+        String name = getObjectName(object);
+        FileDialog dialog = new FileDialog(shell, SWT.SAVE);
+        dialog.setText("Выгрузить " + (report ? "отчёт" : "обработку"));
+        dialog.setFileName(name + suffix);
+        dialog.setFilterExtensions(new String[] { "*" + suffix });
+        dialog.setOverwrite(true);
+        String selected = dialog.open();
+        if (selected == null) {
+            return;
+        }
+        Path destination = Path.of(selected).toAbsolutePath();
+        if (!destination.getFileName().toString().toLowerCase(java.util.Locale.ROOT).endsWith(suffix)) {
+            destination = destination.resolveSibling(destination.getFileName() + suffix);
+            if (Files.exists(destination) && !MessageDialog.openQuestion(shell, "Выгрузка",
+                    "Заменить файл " + destination + "?")) {
+                return;
+            }
+        }
+        Path output = destination;
+        Job job = Job.create("Выгрузка " + name, monitor -> {
+            try {
+                BuiltInDump.export(project, object, name, report, output, monitor);
+                showSuccessAsync(shell, output.toString());
+                return Status.OK_STATUS;
+            } catch (OperationCanceledException e) {
+                return Status.CANCEL_STATUS;
+            } catch (Exception e) {
+                Activator.logError("Ошибка выгрузки " + name, e);
+                return error("Не удалось выгрузить " + name + ": " + e.getMessage());
+            }
+        });
+        job.setUser(true);
+        job.setRule(project);
+        job.schedule();
     }
 
     private static IProject resolveProject(EObject object) {
@@ -272,7 +331,7 @@ public class GenerateDumpHandler extends AbstractHandler {
     }
 
     @SuppressWarnings("unchecked")
-    private static <T> T lookupService(Class<T> type) {
+    static <T> T lookupService(Class<T> type) {
         Bundle b = FrameworkUtil.getBundle(type);
         if (b == null) return null;
         BundleContext ctx = b.getBundleContext();
