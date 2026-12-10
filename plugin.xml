@@ -23,6 +23,8 @@
                   <or>
                      <instanceof value="com._1c.g5.v8.dt.metadata.mdclass.ExternalDataProcessor"/>
                      <instanceof value="com._1c.g5.v8.dt.metadata.mdclass.ExternalReport"/>
+                     <instanceof value="com._1c.g5.v8.dt.metadata.mdclass.Report"/>
+                     <instanceof value="com._1c.g5.v8.dt.metadata.mdclass.DataProcessor"/>
                      <instanceof value="org.eclipse.core.resources.IResource"/>
                   </or>
                </iterate>
@@ -45,6 +47,8 @@
                      <or>
                         <instanceof value="com._1c.g5.v8.dt.metadata.mdclass.ExternalDataProcessor"/>
                         <instanceof value="com._1c.g5.v8.dt.metadata.mdclass.ExternalReport"/>
+                        <instanceof value="com._1c.g5.v8.dt.metadata.mdclass.Report"/>
+                        <instanceof value="com._1c.g5.v8.dt.metadata.mdclass.DataProcessor"/>
                      </or>
                   </iterate>
                </with>
@@ -64,6 +68,8 @@
                      <or>
                         <instanceof value="com._1c.g5.v8.dt.metadata.mdclass.ExternalDataProcessor"/>
                         <instanceof value="com._1c.g5.v8.dt.metadata.mdclass.ExternalReport"/>
+                        <instanceof value="com._1c.g5.v8.dt.metadata.mdclass.Report"/>
+                        <instanceof value="com._1c.g5.v8.dt.metadata.mdclass.DataProcessor"/>
                         <instanceof value="org.eclipse.core.resources.IResource"/>
                      </or>
                   </iterate>
