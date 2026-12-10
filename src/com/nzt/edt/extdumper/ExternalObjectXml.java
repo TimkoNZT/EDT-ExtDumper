@@ -1,9 +1,12 @@
 package com.nzt.edt.extdumper;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -57,13 +60,20 @@ final class ExternalObjectXml {
         classId.setTextContent(report ? "e41aff26-25cf-4bb6-b6c1-3f478a75f374"
             : "c3831ec8-d8d5-4f93-8a22-f9bfae07327f");
 
-        // Built-in objects have a manager type. An external object has no manager.
+        // Reusing a built-in type ID makes Configurator resolve form attributes to the built-in type.
+        Map<String, String> identities = new HashMap<>();
+        addExternalIdentity(identities, object.getAttribute("uuid"));
+        addExternalIdentity(identities, requiredChild(contained, XR, "ObjectId").getTextContent());
         for (Node node = info.getFirstChild(); node != null;) {
             Node next = node.getNextSibling();
             if (node instanceof Element type && XR.equals(type.getNamespaceURI())
-                    && "GeneratedType".equals(type.getLocalName())
-                    && "Manager".equals(type.getAttribute("category"))) {
-                info.removeChild(node);
+                    && "GeneratedType".equals(type.getLocalName())) {
+                if ("Manager".equals(type.getAttribute("category"))) {
+                    info.removeChild(node);
+                } else {
+                    addExternalIdentity(identities, requiredChild(type, XR, "TypeId").getTextContent());
+                    addExternalIdentity(identities, requiredChild(type, XR, "ValueId").getTextContent());
+                }
             }
             node = next;
         }
@@ -82,7 +92,7 @@ final class ExternalObjectXml {
         Pattern reference = Pattern.compile("(?<![\\p{L}\\p{N}_])" + kind
             + "(Object|TabularSection|TabularSectionRow)?\\." + Pattern.quote(name)
             + "(?![\\p{L}\\p{N}_])");
-        rewriteReferences(document.getDocumentElement(), reference);
+        rewriteReferences(document.getDocumentElement(), reference, identities);
         transformer.transform(new DOMSource(document), new StreamResult(root.toFile()));
 
         Path contents = root.resolveSibling(name);
@@ -93,7 +103,7 @@ final class ExternalObjectXml {
             for (Path xml : files.filter(Files::isRegularFile)
                     .filter(path -> path.toString().endsWith(".xml")).toList()) {
                 var child = builder.parse(xml.toFile());
-                if (rewriteReferences(child.getDocumentElement(), reference)) {
+                if (rewriteReferences(child.getDocumentElement(), reference, identities)) {
                     transformer.transform(new DOMSource(child), new StreamResult(xml.toFile()));
                 }
             }
@@ -128,19 +138,26 @@ final class ExternalObjectXml {
         }
     }
 
-    private static boolean rewriteReferences(Node node, Pattern reference) {
+    private static void addExternalIdentity(Map<String, String> identities, String id) {
+        if (!id.isEmpty()) {
+            String externalKey = "EDT ExtDumper external object:" + id;
+            identities.put(id, UUID.nameUUIDFromBytes(externalKey.getBytes(StandardCharsets.UTF_8)).toString());
+        }
+    }
+
+    private static boolean rewriteReferences(Node node, Pattern reference, Map<String, String> identities) {
         boolean changed = false;
         if (node instanceof Element element) {
             var attributes = element.getAttributes();
             for (int i = 0; i < attributes.getLength(); i++) {
-                changed |= rewriteReferences(attributes.item(i), reference);
+                changed |= rewriteReferences(attributes.item(i), reference, identities);
             }
             for (Node child = node.getFirstChild(); child != null; child = child.getNextSibling()) {
-                changed |= rewriteReferences(child, reference);
+                changed |= rewriteReferences(child, reference, identities);
             }
         } else if (node.getNodeType() == Node.TEXT_NODE || node.getNodeType() == Node.ATTRIBUTE_NODE) {
             String original = node.getNodeValue();
-            String updated = reference.matcher(original).replaceAll("External$0");
+            String updated = identities.getOrDefault(original, reference.matcher(original).replaceAll("External$0"));
             if (!original.equals(updated)) {
                 node.setNodeValue(updated);
                 changed = true;
